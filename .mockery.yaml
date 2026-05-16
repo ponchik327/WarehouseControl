@@ -1,0 +1,19 @@
+with-expecter: true
+resolve-type-alias: false
+disable-version-string: true
+issue-845-fix: true
+filename: "{{ .InterfaceName | snakecase }}.go"
+outpkg: mocks
+dir: "internal/mocks"
+mockname: "{{.InterfaceName}}"
+packages:
+  github.com/ponchik327/WarehouseControl/internal/repository:
+    interfaces:
+      UserRepository:
+      ItemRepository:
+      HistoryRepository:
+  github.com/ponchik327/WarehouseControl/internal/service:
+    interfaces:
+      AuthService:
+      ItemService:
+      HistoryService:
