@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Warehouse Control</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 20px; max-width: 1100px; }
+  h1, h2 { margin: 10px 0; }
+  table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+  th, td { border: 1px solid #ccc; padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: #f4f4f4; }
+  input, select, button, textarea { padding: 6px; margin: 2px; }
+  .row { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
+  .hidden { display: none; }
+  .actions button { margin-right: 4px; }
+  pre { background: #f7f7f7; padding: 8px; overflow-x: auto; }
+  .small { font-size: 0.85em; color: #555; }
+  .err { color: #c00; }
+</style>
+</head>
+<body>
+
+<h1>Warehouse Control</h1>
+
+<section id="login-section">
+  <h2>Login</h2>
+  <div class="row">
+    <label>User:
+      <select id="login-user">
+        <option value="admin">admin</option>
+        <option value="manager">manager</option>
+        <option value="viewer">viewer</option>
+      </select>
+    </label>
+    <label>Password: <input id="login-pass" type="password" value="admin"></label>
+    <button onclick="login()">Login</button>
+  </div>
+  <p class="small">Default credentials: admin/admin, manager/manager, viewer/viewer</p>
+  <p id="login-err" class="err"></p>
+</section>
+
+<section id="app-section" class="hidden">
+  <p>Logged in as <b id="cur-user"></b> (<span id="cur-role"></span>) <button onclick="logout()">Logout</button></p>
+
+  <h2>Items</h2>
+  <div id="item-form" class="row">
+    <input id="new-name" placeholder="Name">
+    <input id="new-desc" placeholder="Description">
+    <input id="new-qty" placeholder="Quantity" type="number" value="0">
+    <input id="new-price" placeholder="Price" type="number" step="0.01" value="0">
+    <button onclick="createItem()">Create</button>
+  </div>
+  <table id="items-table">
+    <thead><tr>
+      <th>Name</th><th>Description</th><th>Qty</th><th>Price</th><th>Updated</th><th>Actions</th>
+    </tr></thead>
+    <tbody></tbody>
+  </table>
+
+  <h2>History</h2>
+  <div class="row">
+    <label>Item: <input id="f-item"></label>
+    <label>Action:
+      <select id="f-action">
+        <option value="">any</option>
+        <option>INSERT</option><option>UPDATE</option><option>DELETE</option>
+      </select>
+    </label>
+    <label>From: <input id="f-from" type="datetime-local"></label>
+    <label>To: <input id="f-to" type="datetime-local"></label>
+    <button onclick="loadHistory()">Filter</button>
+    <button onclick="exportCSV()">Export CSV</button>
+  </div>
+  <table id="history-table">
+    <thead><tr>
+      <th>When</th><th>Action</th><th>Item</th><th>Actor</th><th>Diff</th>
+    </tr></thead>
+    <tbody></tbody>
+  </table>
+
+  <h2>Version diff</h2>
+  <p class="small">Pick an item to see UPDATE diffs side by side.</p>
+  <select id="diff-item-select" onchange="renderDiff()"></select>
+  <div id="diff-output"></div>
+</section>
+
+<script>
+let token = null;
+let user = null;
+
+function api(path, opts = {}) {
+  opts.headers = opts.headers || {};
+  opts.headers["Content-Type"] = "application/json";
+  if (token) opts.headers["Authorization"] = "Bearer " + token;
+  return fetch("/api" + path, opts);
+}
+
+async function login() {
+  const username = document.getElementById("login-user").value;
+  const password = document.getElementById("login-pass").value;
+  document.getElementById("login-err").textContent = "";
+  const r = await fetch("/api/login", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({username, password}),
+  });
+  if (!r.ok) {
+    document.getElementById("login-err").textContent = "Login failed";
+    return;
+  }
+  const data = await r.json();
+  token = data.token;
+  user = data.user;
+  document.getElementById("login-section").classList.add("hidden");
+  document.getElementById("app-section").classList.remove("hidden");
+  document.getElementById("cur-user").textContent = user.username;
+  document.getElementById("cur-role").textContent = user.role;
+  applyRoleVisibility();
+  loadItems();
+  loadHistory();
+}
+
+function logout() {
+  token = null; user = null;
+  document.getElementById("login-section").classList.remove("hidden");
+  document.getElementById("app-section").classList.add("hidden");
+}
+
+function applyRoleVisibility() {
+  const canWrite = user.role === "admin" || user.role === "manager";
+  document.getElementById("item-form").style.display = canWrite ? "" : "none";
+}
+
+async function loadItems() {
+  const r = await api("/items");
+  const items = await r.json();
+  const tbody = document.querySelector("#items-table tbody");
+  tbody.innerHTML = "";
+  const canWrite = user.role === "admin" || user.role === "manager";
+  const canDelete = user.role === "admin";
+  const sel = document.getElementById("diff-item-select");
+  sel.innerHTML = '<option value="">-- select item --</option>';
+  for (const it of items) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><input value="${escapeHtml(it.name)}" data-f="name"></td>
+      <td><input value="${escapeHtml(it.description || "")}" data-f="description"></td>
+      <td><input type="number" value="${it.quantity}" data-f="quantity"></td>
+      <td><input type="number" step="0.01" value="${it.price}" data-f="price"></td>
+      <td>${it.updated_at}</td>
+      <td class="actions">
+        ${canWrite ? `<button onclick="updateItem('${it.id}', this)">Save</button>` : ""}
+        ${canDelete ? `<button onclick="deleteItem('${it.id}')">Delete</button>` : ""}
+      </td>`;
+    tbody.appendChild(tr);
+    const opt = document.createElement("option");
+    opt.value = it.id; opt.textContent = it.name;
+    sel.appendChild(opt);
+  }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+async function createItem() {
+  const body = {
+    name: document.getElementById("new-name").value,
+    description: document.getElementById("new-desc").value,
+    quantity: parseInt(document.getElementById("new-qty").value, 10),
+    price: parseFloat(document.getElementById("new-price").value),
+  };
+  const r = await api("/items", {method: "POST", body: JSON.stringify(body)});
+  if (!r.ok) alert("Create failed: " + (await r.text()));
+  else { document.getElementById("new-name").value=""; loadItems(); loadHistory(); }
+}
+
+async function updateItem(id, btn) {
+  const tr = btn.closest("tr");
+  const body = {};
+  tr.querySelectorAll("[data-f]").forEach(i => {
+    const f = i.dataset.f;
+    body[f] = (i.type === "number") ? Number(i.value) : i.value;
+  });
+  const r = await api("/items/" + id, {method: "PUT", body: JSON.stringify(body)});
+  if (!r.ok) alert("Update failed: " + (await r.text()));
+  else { loadItems(); loadHistory(); }
+}
+
+async function deleteItem(id) {
+  if (!confirm("Delete this item?")) return;
+  const r = await api("/items/" + id, {method: "DELETE"});
+  if (!r.ok) alert("Delete failed: " + (await r.text()));
+  else { loadItems(); loadHistory(); }
+}
+
+function buildHistoryQuery() {
+  const p = new URLSearchParams();
+  const item = document.getElementById("f-item").value.trim();
+  const action = document.getElementById("f-action").value;
+  const from = document.getElementById("f-from").value;
+  const to = document.getElementById("f-to").value;
+  if (item) p.set("item_id", item);
+  if (action) p.set("action", action);
+  if (from) p.set("from", new Date(from).toISOString());
+  if (to) p.set("to", new Date(to).toISOString());
+  return p.toString();
+}
+
+async function loadHistory() {
+  const r = await api("/history?" + buildHistoryQuery());
+  const list = await r.json();
+  const tbody = document.querySelector("#history-table tbody");
+  tbody.innerHTML = "";
+  for (const e of list) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${e.created_at}</td><td>${e.action}</td><td>${e.item_id}</td>
+      <td>${escapeHtml(e.actor_name || "")}</td>
+      <td><pre>${escapeHtml(JSON.stringify(e.changes, null, 2))}</pre></td>`;
+    tbody.appendChild(tr);
+  }
+}
+
+function exportCSV() {
+  const q = buildHistoryQuery();
+  fetch("/api/history.csv?" + q, {headers: {Authorization: "Bearer " + token}})
+    .then(r => r.blob())
+    .then(b => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(b);
+      a.download = "history.csv";
+      a.click();
+    });
+}
+
+async function renderDiff() {
+  const id = document.getElementById("diff-item-select").value;
+  const out = document.getElementById("diff-output");
+  out.innerHTML = "";
+  if (!id) return;
+  const r = await api("/history?item_id=" + id + "&action=UPDATE");
+  const list = await r.json();
+  if (list.length === 0) { out.textContent = "No updates yet."; return; }
+  const table = document.createElement("table");
+  table.innerHTML = "<thead><tr><th>When</th><th>Field</th><th>Old</th><th>New</th></tr></thead><tbody></tbody>";
+  const tb = table.querySelector("tbody");
+  for (const e of list) {
+    for (const [field, vals] of Object.entries(e.changes || {})) {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<td>${e.created_at}</td><td>${field}</td>
+        <td>${escapeHtml(JSON.stringify(vals.old))}</td>
+        <td>${escapeHtml(JSON.stringify(vals.new))}</td>`;
+      tb.appendChild(tr);
+    }
+  }
+  out.appendChild(table);
+}
+</script>
+</body>
+</html>
