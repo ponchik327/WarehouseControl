@@ -1,0 +1,25 @@
+app:
+  name: warehouse-control
+  env: dev
+
+server:
+  host: 0.0.0.0
+  port: 8080
+  read_timeout: 10s
+  write_timeout: 10s
+  idle_timeout: 60s
+  shutdown_timeout: 15s
+
+postgres:
+  max_pool_size: 20
+  max_conn_attempts: 10
+  base_retry_delay: 200ms
+  max_retry_delay: 5s
+
+jwt:
+  ttl: 12h
+  issuer: warehouse-control
+
+logger:
+  level: info
+  engine: zap
