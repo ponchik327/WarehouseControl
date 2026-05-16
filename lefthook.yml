@@ -1,0 +1,7 @@
+pre-commit:
+  parallel: true
+  commands:
+    lint:
+      run: golangci-lint run ./...
+    unit-tests:
+      run: go test ./... -short -count=1
