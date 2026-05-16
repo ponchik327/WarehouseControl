@@ -1,0 +1,5 @@
+DROP TRIGGER IF EXISTS items_audit_trg ON items;
+DROP FUNCTION IF EXISTS items_audit();
+DROP TABLE IF EXISTS item_history;
+DROP TABLE IF EXISTS items;
+DROP TABLE IF EXISTS users;
